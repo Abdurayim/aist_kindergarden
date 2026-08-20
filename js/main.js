@@ -73,80 +73,179 @@
   applyFallbacks();
 
   /* ─────────────────────────────────────────────
-     1. Musiqa — mp3 bo'lsa o'sha, bo'lmasa sintez
+     0b. Bayram bayroqchalari — arqon bo'ylab joylanadi
+     ───────────────────────────────────────────── */
+  var FLAG_COLORS = ['#f5a623', '#ff8fa3', '#7ec8ff', '#a8e6a1', '#ffc046', '#c4a6ff'];
+
+  function buildBunting(svg) {
+    var rope = svg.querySelector('.bunting-rope');
+    var host = svg.querySelector('.bunting-flags');
+    // kenglikni SVG ning o'zidan emas, ota elementdan olamiz:
+    // viewBox ni o'zgartirish SVG ning o'lchamiga ta'sir qilib, halqa hosil qiladi
+    var w = svg.parentElement ? svg.parentElement.clientWidth : 0;
+    if (!rope || !host || !w) return;
+    svg.dataset.w = w;
+
+    // viewBox ni piksellarga tenglashtiramiz — bayroqchalar cho'zilmaydi
+    var h = 110;
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    rope.setAttribute('d',
+      'M0 12 Q' + (w * .25).toFixed(1) + ' 76 ' + (w * .5).toFixed(1) + ' 42 T' + w + ' 12');
+
+    while (host.firstChild) host.removeChild(host.firstChild);
+
+    var len = rope.getTotalLength();
+    var n = Math.max(7, Math.round(w / 52));
+
+    for (var i = 0; i < n; i++) {
+      var pt = rope.getPointAtLength((i + 0.5) / n * len);
+
+      var outer = document.createElementNS(NS, 'g');
+      outer.setAttribute('transform', 'translate(' + pt.x.toFixed(1) + ',' + pt.y.toFixed(1) + ')');
+
+      var inner = document.createElementNS(NS, 'g');
+      inner.setAttribute('class', 'flag');
+      inner.style.animationDelay = (i * 0.13).toFixed(2) + 's';
+
+      var tri = document.createElementNS(NS, 'path');
+      tri.setAttribute('d', 'M-13 0L13 0L0 30Z');
+      tri.setAttribute('fill', FLAG_COLORS[i % FLAG_COLORS.length]);
+      tri.setAttribute('stroke', 'none');
+
+      inner.appendChild(tri);
+      outer.appendChild(inner);
+      host.appendChild(outer);
+    }
+  }
+
+  var buntings = [].slice.call(document.querySelectorAll('.bunting'));
+
+  function buildAllBunting() { buntings.forEach(buildBunting); }
+  buildAllBunting();
+
+  // kengligi o'zgarsa (ekran burildi, shrift yuklandi) — qayta chiziladi.
+  // faqat kenglik haqiqatan o'zgargandagina ishlaydi.
+  function refreshBunting() {
+    buntings.forEach(function (svg) {
+      var p = svg.parentElement;
+      if (p && svg.dataset.w !== String(p.clientWidth)) buildBunting(svg);
+    });
+  }
+
+  var buntingTimer = null;
+  addEventListener('resize', function () {
+    clearTimeout(buntingTimer);
+    buntingTimer = setTimeout(refreshBunting, 180);
+  });
+  addEventListener('load', refreshBunting);
+  if (window.ResizeObserver) {
+    var ro = new ResizeObserver(refreshBunting);
+    buntings.forEach(function (b) { if (b.parentElement) ro.observe(b.parentElement); });
+  }
+
+  /* ─────────────────────────────────────────────
+     1. Musiqa — W. A. Mozart, Piano Sonata No. 16
+        in C major, K. 545, I. Allegro ("Sonata facile").
+        mp3 bo'lsa — o'sha, bo'lmasa 1–8-taktlar sintez qilinadi.
+        Nota manbasi: Mutopia Project (public domain).
      ───────────────────────────────────────────── */
   var Music = (function () {
-    var ctx = null, master = null, timer = null, step = 0, nextTime = 0;
+    var ctx = null, master = null, timer = null;
+    var nextBeat = 0, beatTime = 0;
     var el = null, useFile = false, started = false, muted = false;
 
-    var BPM = 88, BEAT = 60 / BPM;
-    // Do mazhur: C · G/B · Am · F
-    var CHORDS = [[60, 64, 67], [59, 62, 67], [57, 60, 64], [53, 57, 60]];
-    // [midi, davomiylik(beat)] — iliq, bayramona ohang
-    var MELODY = [
-      [72, 1], [76, 1], [79, 1], [76, 1],
-      [74, 1], [71, 1], [74, 2],
-      [72, 1], [69, 1], [72, 1], [76, 1],
-      [77, 1], [76, 1], [72, 2],
-      [79, 1], [83, 1], [81, 1], [79, 1],
-      [77, 1], [74, 1], [77, 2],
-      [76, 1], [72, 1], [69, 1], [71, 1],
-      [72, 4]
+    var BPM = 116;            // Allegro
+    var BEAT = 60 / BPM;      // bitta chorak nota
+    var LOOP = 32;            // 8 takt × 4/4
+
+    /* O'ng qo'l — [midi, boshlanishi (chorakda), davomiyligi (chorakda)] */
+    var RH = [
+      /* 1-takt */ [72, 0, 2], [76, 2, 1], [79, 3, 1],
+      /* 2-takt */ [71, 4, 1.5], [72, 5.5, .25], [74, 5.75, .25], [72, 6, 1],
+      /* 3-takt */ [81, 8, 2], [79, 10, 1], [84, 11, 1],
+      /* 4-takt */ [79, 12, 1], [77, 13, .5], [76, 13.5, .25], [77, 13.75, .25], [76, 14, 1]
     ];
+
+    /* 5–8-taktlar — pasayuvchi sekvensiyadagi gammalar:
+       sakkizlik ko'tarilish, so'ng 14 ta o'n oltilik */
+    [
+      [69, [71, 72, 74, 76, 77, 79, 81, 79, 77, 76, 74, 72, 71, 69]],
+      [67, [69, 71, 72, 74, 76, 77, 79, 77, 76, 74, 72, 71, 69, 67]],
+      [65, [67, 69, 71, 72, 74, 76, 77, 76, 74, 72, 71, 69, 67, 65]],
+      [64, [65, 67, 69, 71, 72, 74, 76, 74, 72, 71, 69, 67, 65, 64]]
+    ].forEach(function (bar, i) {
+      var at = 16 + i * 4;
+      RH.push([bar[0], at, .5]);
+      bar[1].forEach(function (m, j) { RH.push([m, at + .5 + j * .25, .25]); });
+    });
+
+    /* Chap qo'l — 1–4-taktlar Alberti bassi (sakkizliklar) */
+    var LH = [];
+    [
+      [48, 55, 52, 55, 48, 55, 52, 55],
+      [50, 55, 53, 55, 48, 55, 52, 55],
+      [48, 57, 53, 57, 48, 55, 52, 55],
+      [47, 55, 50, 55, 48, 55, 52, 55]
+    ].forEach(function (bar, i) {
+      bar.forEach(function (m, j) { LH.push([m, i * 4 + j * .5, .5]); });
+    });
+
+    /* 5–8-taktlar — 1- va 4-zarbdagi staccato akkordlar */
+    [
+      [16, [53], [41, 48]],
+      [20, [40, 48], [40, 48]],
+      [24, [38, 48], [38, 47]],
+      [28, [36, 48], [48, 52]]
+    ].forEach(function (bar) {
+      bar[1].forEach(function (m) { LH.push([m, bar[0], .9]); });
+      bar[2].forEach(function (m) { LH.push([m, bar[0] + 3, .9]); });
+    });
 
     function hz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
 
-    function bell(freq, at, dur, vol, type) {
-      var o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = type || 'triangle';
-      o.frequency.value = freq;
+    /* pianosimon tovush: bir nechta oberton + tez susayuvchi ogib */
+    var PARTIALS = [[1, 1], [2, .3], [3, .11], [4, .045]];
+
+    function note(midi, at, beats, vol) {
+      var f = hz(midi);
+      var dur = Math.max(beats * BEAT * 1.7, .45);
+
+      var g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, at);
-      g.gain.exponentialRampToValueAtTime(vol, at + 0.012);
+      g.gain.exponentialRampToValueAtTime(vol, at + .008);
+      g.gain.exponentialRampToValueAtTime(vol * .28, at + .13);
       g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-      o.connect(g); g.connect(master);
-      o.start(at); o.stop(at + dur + 0.05);
-    }
 
-    function pad(notes, at, dur) {
-      notes.forEach(function (m) {
-        var o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
-        o.type = 'sine'; o.frequency.value = hz(m - 12);
-        f.type = 'lowpass'; f.frequency.value = 900;
-        g.gain.setValueAtTime(0.0001, at);
-        g.gain.linearRampToValueAtTime(0.05, at + 0.5);
-        g.gain.linearRampToValueAtTime(0.0001, at + dur);
-        o.connect(f); f.connect(g); g.connect(master);
-        o.start(at); o.stop(at + dur + 0.1);
+      var lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(Math.min(f * 7 + 800, 9000), at);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(f * 2, 380), at + dur);
+
+      PARTIALS.forEach(function (h) {
+        var o = ctx.createOscillator(), og = ctx.createGain();
+        o.type = h[0] === 1 ? 'triangle' : 'sine';
+        o.frequency.value = f * h[0];
+        og.gain.value = h[1];
+        o.connect(og); og.connect(lp);
+        o.start(at); o.stop(at + dur + .05);
       });
+
+      lp.connect(g); g.connect(master);
     }
 
-    // Har chaqiruvda bitta "beat" ni rejalashtiradi
-    var melIdx = 0, melLeft = 0;
+    /* har chaqiruvda oldinda turgan zarblarni rejalashtiradi */
     function schedule() {
-      var look = ctx.currentTime + 0.35;
-      while (nextTime < look) {
-        var bar = Math.floor(step / 4) % CHORDS.length;
-        var beat = step % 4;
-        var chord = CHORDS[bar];
-
-        if (beat === 0) pad(chord, nextTime, BEAT * 4);
-
-        // yumshoq arpeggio
-        bell(hz(chord[beat % 3] + 12), nextTime, 0.9, 0.06, 'sine');
-        if (beat % 2 === 1) bell(hz(chord[(beat + 1) % 3] + 24), nextTime + BEAT / 2, 0.5, 0.028, 'sine');
-
-        // ohang
-        if (melLeft <= 0) {
-          var n = MELODY[melIdx % MELODY.length];
-          melIdx++;
-          melLeft = n[1];
-          bell(hz(n[0]), nextTime, Math.min(n[1] * BEAT * 0.95, 2.2), 0.11, 'triangle');
-          bell(hz(n[0] + 12), nextTime, 0.35, 0.02, 'sine');
-        }
-        melLeft -= 1;
-
-        nextTime += BEAT;
-        step++;
+      var look = ctx.currentTime + .4;
+      while (beatTime < look) {
+        var pos = nextBeat % LOOP;
+        RH.forEach(function (n) {
+          if (n[1] >= pos && n[1] < pos + 1) note(n[0], beatTime + (n[1] - pos) * BEAT, n[2], .17);
+        });
+        LH.forEach(function (n) {
+          if (n[1] >= pos && n[1] < pos + 1) note(n[0], beatTime + (n[1] - pos) * BEAT, n[2], .085);
+        });
+        beatTime += BEAT;
+        nextBeat++;
       }
     }
 
@@ -154,12 +253,14 @@
       var AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return false;
       ctx = new AC();
+      if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
       master = ctx.createGain();
       master.gain.value = 0.0001;
       master.connect(ctx.destination);
-      master.gain.exponentialRampToValueAtTime(0.5, ctx.currentTime + 2.2);
-      nextTime = ctx.currentTime + 0.1;
-      timer = setInterval(schedule, 90);
+      master.gain.exponentialRampToValueAtTime(.55, ctx.currentTime + 1.8);
+      beatTime = ctx.currentTime + .12;
+      nextBeat = 0;
+      timer = setInterval(schedule, 60);
       schedule();
       return true;
     }
@@ -168,7 +269,8 @@
       start: function () {
         if (started) return;
         started = true;
-        el = new Audio('audio/invitation.mp3');
+        // web uchun yengillashtirilgan nusxa (mono 96 kbps, ~1.4 MB)
+        el = new Audio('audio/invitation-web.mp3');
         el.loop = true;
         el.volume = 0;
         el.play().then(function () {
@@ -191,7 +293,7 @@
         } else if (master && ctx) {
           master.gain.cancelScheduledValues(ctx.currentTime);
           master.gain.setValueAtTime(Math.max(master.gain.value, 0.0001), ctx.currentTime);
-          master.gain.exponentialRampToValueAtTime(muted ? 0.0001 : 0.5, ctx.currentTime + 0.5);
+          master.gain.exponentialRampToValueAtTime(muted ? 0.0001 : 0.55, ctx.currentTime + 0.5);
         }
         return muted;
       }
@@ -299,6 +401,10 @@
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
   });
 
+  // Katta "Taklifnomani oching" tugmasi
+  var openBtn = document.getElementById('openBtn');
+  if (openBtn) openBtn.addEventListener('click', open);
+
   soundBtn.addEventListener('click', function () {
     soundBtn.classList.toggle('muted', Music.toggle());
   });
@@ -306,7 +412,7 @@
   /* ─────────────────────────────────────────────
      4. Ochilishgacha qolgan vaqt
      ───────────────────────────────────────────── */
-  var TARGET = new Date('2026-09-15T10:00:00+05:00').getTime();
+  var TARGET = new Date('2026-08-22T10:00:00+05:00').getTime();
   var cells = {
     D: document.getElementById('cdD'),
     H: document.getElementById('cdH'),

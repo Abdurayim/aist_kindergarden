@@ -3,6 +3,9 @@
   "configurations": [
     {
       "name": "taklifnoma",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "5500"],
+      "port": 5500,
       "url": "http://localhost:5500"
     }
   ]
